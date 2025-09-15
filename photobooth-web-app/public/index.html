@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>photobooth // vertical 1×4</title>
+
+  <style>
+    /* ========== Base / Layout ========== */
+    *{box-sizing:border-box}
+    html,body{
+      margin:0; color:#111; font-family: Calibri, "Segoe UI", sans-serif;
+      line-height:1.35; display:grid; place-items:center; padding:24px;
+      font-size:15px; background:#f5f5f5;
+    }
+    .shell{
+      width:min(1000px,92vw);
+      border:2px solid #d9c7ad; border-radius:18px; background:#fffaf1;
+      box-shadow:0 10px 24px rgba(0,0,0,.2), inset 0 2px 0 #fff;
+      padding:18px 18px 22px; position:relative
+    }
+    .header{display:flex;align-items:center;justify-content:space-between;gap:12px;
+      padding:2px 4px 16px;border-bottom:1px dashed #cbb79a;margin-bottom:16px}
+    h1{font-size:18px;margin:0;text-transform:lowercase}
+    .status{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid #d9c7ad;border-radius:999px;font-size:12px;background:#fff;color:#3e3e3e;box-shadow:0 2px 0 #f6efe2}
+    .led{width:8px;height:8px;border-radius:50%;background:#a4a4a4;box-shadow:inset 0 -1px 0 rgba(0,0,0,.2)}
+    .led.on{background:#2fbf71} .led.err{background:#e4624a}
+
+    .grid{display:grid;grid-template-columns:1.35fr .65fr;gap:16px}
+    .preview-wrap{background:#f9f4ea;border:1px solid #e6d8c3;border-radius:14px;padding:10px;position:relative;box-shadow:inset 0 2px 8px rgba(0,0,0,.06)}
+    .frame{aspect-ratio:16/9;position:relative;border-radius:12px;overflow:hidden;border:2px solid #cbb79a;background:#111;box-shadow:0 4px 16px rgba(0,0,0,.2)}
+
+    /* video + live filter layers */
+    video{width:100%;height:100%;object-fit:cover;display:block;filter:contrast(1.05) saturate(0.94)}
+    #previewCanvas{position:absolute; inset:0; width:100%; height:100%; display:none;}
+    #vignetteLayer{position:absolute; inset:0; pointer-events:none; display:none;
+      background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,.35) 100%);}
+
+    .scanlines::after{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px);background-size:100% 3px;mix-blend-mode:overlay;pointer-events:none}
+    .overlay{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+    .count{font-size:clamp(48px,12vw,120px);color:#fff;text-shadow:0 6px 18px rgba(0,0,0,.55);letter-spacing:2px}
+    .flash{position:absolute;inset:0;background:#fff;opacity:0;transition:opacity .2s ease}
+
+    .controls{border:1px solid #e6d8c3;border-radius:14px;padding:14px;background:#fffef8;box-shadow:inset 0 2px 8px rgba(0,0,0,.04);display:grid;gap:12px;align-content:start;}
+    .btn{appearance:none;cursor:pointer;padding:12px 14px;border-radius:12px;border:2px solid #cbb79a;background:linear-gradient(#fff,#f6efe2);color:#111;font-weight:600;letter-spacing:.3px;text-transform:lowercase;box-shadow:0 3px 0 #cbb79a,0 6px 14px rgba(0,0,0,.08);transition:transform .06s ease,box-shadow .12s ease}
+    .btn:hover{transform:translateY(-1px);box-shadow:0 4px 0 #cbb79a,0 10px 16px rgba(0,0,0,.1)}
+    .btn:active{transform:translateY(0);box-shadow:0 2px 0 #cbb79a,0 6px 12px rgba(0,0,0,.08)}
+    .btn.primary{border-color:#7c3e29;box-shadow:0 3px 0 #7c3e29,0 6px 14px rgba(0,0,0,.1)}
+    .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    .field{display:flex;align-items:center;gap:8px;font-size:12px}
+    .field input,.field select{padding:6px 8px;border-radius:8px;border:1px solid #d9c7ad;background:#fff;box-shadow:inset 0 -1px 0 #f0eadf}
+    .field input[type="number"]{width:72px}
+    .kbd{padding:2px 6px;border:1px solid #cbb79a;border-radius:6px;background:#fff;box-shadow:inset 0 -1px 0 #f0eadf}
+
+    .thumbs{margin-top:12px;display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+    .thumb{aspect-ratio:1/1;border-radius:10px;overflow:hidden;border:1px solid #d9c7ad;background:#eee;box-shadow:inset 0 2px 6px rgba(0,0,0,.06);display:grid;place-items:center;font-size:12px;color:#777}
+    .thumb canvas{width:100%;height:100%;display:block}
+
+    /* ========== Modal (tight, centered) ========== */
+    .modal{
+      display:none;                    /* JS sets to grid when opening */
+      position:fixed; inset:0;
+      background:rgba(0,0,0,.55);
+      backdrop-filter:saturate(120%) blur(2px);
+      z-index:9999;
+      /* These alignments kick in when display:grid */
+      justify-items:center; align-items:center;
+      padding:12px;                    /* small safe-area padding */
+    }
+    .dialog{
+      display:grid;
+      grid-template-rows:auto 1fr auto;
+      width:clamp(420px, 38vw, 720px); /* <<< narrower dialog to kill big side gutters */
+      height:min(92dvh, 900px);
+      max-height:92dvh;
+      overflow:hidden;
+      padding:16px;
+      background:#fffaf1;
+      border:2px solid #d9c7ad; border-radius:16px;
+      box-shadow:0 18px 36px rgba(0,0,0,.35);
+    }
+    .modal-header{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;}
+    .viewer{
+      display:flex; align-items:center; justify-content:center;
+      border:1px solid #e6d8c3; border-radius:12px; padding:6px; /* slimmer padding */
+      background:#fffef8; overflow:hidden;
+    }
+    #modalCanvas{
+      max-height:100%; width:auto; height:auto; display:block; margin:0 auto;
+      border-radius:10px; border:1px solid #d9c7ad; background:#eee;
+    }
+    .modal-footer{display:flex; gap:8px; justify-content:flex-end; padding-top:8px; background:#fffaf1;}
+
+    /* ========== Share Panel (opens only when pressing "share") ========== */
+    .share-panel{display:none; border:1px dashed #e0d3c0; background:#fffef8; padding:10px; border-radius:10px; margin-top:10px;}
+    .share-panel .btn{text-transform:capitalize}
+    .share-panel .disabled{opacity:.5; pointer-events:none;}
+  </style>
+</head>
+<body>
+  <main class="shell" role="main">
+    <div class="header">
+      <h1>photobooth</h1>
+      <div class="status" aria-live="polite"><span class="led" id="led"></span><span id="statusText">camera: off</span></div>
+    </div>
+
+    <section class="grid">
+      <!-- Left: live preview, thumbs, hidden strip canvas -->
+      <div class="preview-wrap">
+        <div class="frame scanlines" aria-label="live camera preview frame">
+          <video id="preview" autoplay playsinline muted></video>
+          <canvas id="previewCanvas" aria-hidden="true"></canvas>
+          <div id="vignetteLayer" aria-hidden="true"></div>
+
+          <div class="overlay" aria-live="assertive">
+            <div id="count" class="count" hidden>3</div>
+            <div id="flash" class="flash"></div>
+          </div>
+        </div>
+
+        <div class="thumbs" id="thumbs">
+          <div class="thumb" data-i="0">shot 1</div>
+          <div class="thumb" data-i="1">shot 2</div>
+          <div class="thumb" data-i="2">shot 3</div>
+          <div class="thumb" data-i="3">shot 4</div>
+        </div>
+
+        <div id="stripWrap" style="display:none;">
+          <canvas id="stripCanvas"></canvas>
+        </div>
+      </div>
+
+      <!-- Right: controls -->
+      <aside class="controls" aria-label="controls">
+        <div class="row">
+          <button class="btn primary" id="camOnBtn">turn on camera</button>
+          <button class="btn" id="camOffBtn" disabled>turn off camera</button>
+        </div>
+
+        <hr style="border:none;border-top:1px dashed #e0d3c0;margin:6px 0"/>
+
+        <div class="row">
+          <button class="btn primary" id="captureBtn" disabled>start photobooth (4 shots)</button>
+          <button class="btn" id="retakeBtn" disabled>retake</button>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="viewBtn" disabled>view photostrip</button>
+          <button class="btn" id="quickShareBtn" disabled>share</button>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label for="countdown">countdown</label>
+            <input id="countdown" type="number" min="1" max="5" value="3" /><span>s</span>
+          </div>
+          <div class="field">
+            <label for="layout">style</label>
+            <select id="layout">
+              <option value="classic">classic</option>
+              <option value="film">film (b&w)</option>
+              <option value="film-hard">film+ (hard b&w)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="filter">filter</label>
+            <select id="filter">
+              <option value="none" selected>none</option>
+              <option value="grayscale">b&w (grayscale)</option>
+              <option value="sepia">sepia</option>
+              <option value="warm">warm</option>
+              <option value="cool">cool</option>
+              <option value="contrast">high contrast</option>
+              <option value="matte">matte</option>
+              <option value="duotone">duotone (rose)</option>
+              <option value="vignette">vignette</option>
+              <option value="pixelate">pixelate</option>
+              <option value="mirror">inverted (mirror)</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="errorBox" class="warning" role="alert" aria-live="assertive" style="color:#8a3a29;"></div>
+      </aside>
+    </section>
+  </main>
+
+  <!-- Modal -->
+  <div id="modal" class="modal" aria-hidden="true">
+    <div role="dialog" aria-modal="true" class="dialog">
+      <div class="modal-header">
+        <strong style="letter-spacing:.3px;">photostrip</strong>
+        <button id="modalCloseBtn" class="btn">close</button>
+      </div>
+
+      <div class="viewer">
+        <canvas id="modalCanvas"></canvas>
+      </div>
+
+      <!-- Share (hidden unless you explicitly open it) -->
+      <div id="sharePanel" class="share-panel">
+        <div class="row" style="gap:8px; flex-wrap:wrap;">
+          <a id="shareWhatsapp"  class="btn" target="_blank" rel="noopener" href="https://api.whatsapp.com/">Whatsapp</a>
+          <a id="shareGmail"     class="btn" target="_blank" rel="noopener" href="mailto:">Gmail</a>
+          <a id="shareFacebook"  class="btn" target="_blank" rel="noopener" href="https://www.facebook.com/">Facebook</a>
+          <a id="shareTwitter"   class="btn" target="_blank" rel="noopener" href="https://twitter.com/intent/tweet">X/Twitter</a>
+          <a id="shareInstagram" class="btn" target="_blank" rel="noopener" href="https://www.instagram.com/">Instagram</a>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div class="field">
+          <label for="downloadType">download as</label>
+          <select id="downloadType">
+            <option value="png">PNG</option>
+            <option value="jpg">JPG</option>
+          </select>
+        </div>
+        <button id="modalPrintBtn" class="btn">print</button>
+        <button id="modalDownloadBtn" class="btn primary">download</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /* ===================== Refs ===================== */
+    const video = document.getElementById('preview');
+    const frameEl = document.querySelector('.frame');
+    const previewCanvas = document.getElementById('previewCanvas');
+    const vignetteLayer = document.getElementById('vignetteLayer');
+
+    const camOnBtn = document.getElementById('camOnBtn');
+    const camOffBtn = document.getElementById('camOffBtn');
+    const captureBtn = document.getElementById('captureBtn');
+    const retakeBtn = document.getElementById('retakeBtn');
+    const statusText = document.getElementById('statusText');
+    const led = document.getElementById('led');
+    const errorBox = document.getElementById('errorBox');
+    const countEl = document.getElementById('count');
+    const flashEl = document.getElementById('flash');
+    const thumbs = document.getElementById('thumbs');
+    const stripCanvas = document.getElementById('stripCanvas');
+    const viewBtn = document.getElementById('viewBtn');
+    const quickShareBtn = document.getElementById('quickShareBtn');
+    const countdownInput = document.getElementById('countdown');
+    const layoutSelect = document.getElementById('layout');
+    const filterSelect = document.getElementById('filter');
+
+    const modal = document.getElementById('modal');
+    const modalCanvas = document.getElementById('modalCanvas');
+    const modalDownloadBtn = document.getElementById('modalDownloadBtn');
+    const modalCloseBtn = document.getElementById('modalCloseBtn');
+    const downloadType = document.getElementById('downloadType');
+    const modalPrintBtn = document.getElementById('modalPrintBtn');
+
+    const sharePanel     = document.getElementById('sharePanel');
+    const shareWhatsapp  = document.getElementById('shareWhatsapp');
+    const shareGmail     = document.getElementById('shareGmail');
+    const shareFacebook  = document.getElementById('shareFacebook');
+    const shareTwitter   = document.getElementById('shareTwitter');
+    const shareInstagram = document.getElementById('shareInstagram');
+
+    /* ===================== State / Consts ===================== */
+    let stream = null;
+    let shots = [null, null, null, null]; // canvases
+    let capturing = false;
+    let pixelateRAF = null;
+
+    const TILE = 600;     // per shot (square)
+    const GAP_MS = 1200;  // gap between shots
+
+    /* ===================== Helpers & UI ===================== */
+    function setStatus(text, state='off'){
+      statusText.textContent=text;
+      led.classList.remove('on','err');
+      if(state==='on') led.classList.add('on');
+      if(state==='err') led.classList.add('err');
+    }
+    function setCamControls(active){
+      camOnBtn.disabled = active;
+      camOffBtn.disabled = !active;
+      captureBtn.disabled = !active;
+      retakeBtn.disabled = !active || shots.every(x=>!x);
+      viewBtn.disabled = !active || !shots.every(Boolean);
+      quickShareBtn.disabled = !active || !shots.every(Boolean);
+    }
+    function syncShareEnabled(){
+      const ready = shots.every(Boolean);
+      viewBtn.disabled = !ready;
+      quickShareBtn.disabled = !ready;
+      retakeBtn.disabled = shots.every(x=>!x);
+    }
+
+    function humanizeError(err){
+      if (err && err.name==='NotAllowedError') return 'permission denied — allow camera access and try again.';
+      if (err && err.name==='NotFoundError') return 'no camera found — connect a webcam or try a different device.';
+      if (err && err.name==='NotReadableError') return 'camera is busy — close other apps using the camera and retry.';
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'this browser does not support getUserMedia.';
+      return 'something went wrong starting the camera.';
+    }
+
+    const sleep = (ms)=>new Promise(r=>setTimeout(r,ms));
+    async function doCountdown(seconds){
+      countEl.hidden=false;
+      for(let s=seconds; s>0; s--){ countEl.textContent=String(s); await sleep(1000); }
+      countEl.textContent='smile'; await sleep(300); countEl.hidden=true;
+    }
+    function cameraFlash(){
+      flashEl.style.opacity='1';
+      requestAnimationFrame(()=>setTimeout(()=>flashEl.style.opacity='0',120));
+    }
+
+    function captureSquare(video,size){
+      const w=video.videoWidth, h=video.videoHeight; if(!w||!h) return null;
+      const s=Math.min(w,h); const sx=(w-s)/2, sy=(h-s)/2;
+      const c=document.createElement('canvas'); c.width=size; c.height=size;
+      const ctx=c.getContext('2d'); ctx.imageSmoothingQuality='high';
+      ctx.drawImage(video, sx, sy, s, s, 0, 0, size, size); return c;
+    }
+    function renderThumbs(){
+      [...thumbs.children].forEach((el,i)=>{
+        el.innerHTML='';
+        const c=shots[i];
+        if(c){ c.style.width='100%'; c.style.height='100%'; el.appendChild(c); }
+        else { el.textContent = `shot ${i+1}`; }
+      });
+      syncShareEnabled();
+    }
+
+    /* ===================== Camera start/stop ===================== */
+    async function startCamera(){
+      errorBox.textContent='';
+      try {
+        setStatus('requesting permission…');
+        const constraints = { audio:false, video:{ facingMode:'user', width:{ideal:1280}, height:{ideal:720} } };
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        video.srcObject = stream; await video.play();
+        setStatus('camera: on','on'); setCamControls(true);
+        applyLiveFilter();
+      } catch(err){
+        console.error(err);
+        setStatus('camera: error','err');
+        errorBox.textContent = humanizeError(err);
+        setCamControls(false);
+      }
+    }
+    function stopCamera(){
+      if(pixelateRAF){ cancelAnimationFrame(pixelateRAF); pixelateRAF=null; }
+      previewCanvas.style.display='none';
+      video.hidden=false; video.style.filter=''; video.style.transform='';
+      vignetteLayer.style.display='none';
+      if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; }
+      video.srcObject=null; setStatus('camera: off'); setCamControls(false);
+    }
+
+    /* ===================== Capture flow ===================== */
+    function captureSequence(){
+      if(!stream || capturing) return;
+      capturing=true; shots=[null,null,null,null];
+      renderThumbs(); viewBtn.disabled = true; quickShareBtn.disabled = true;
+
+      const seconds = Math.max(1, Math.min(5, parseInt(countdownInput.value||'3',10)));
+      (async () => {
+        for(let i=0;i<4;i++){
+          await doCountdown(seconds);
+          cameraFlash();
+          const shot=captureSquare(video,TILE);
+          if(shot){ shots[i]=shot; renderThumbs(); }
+          await sleep(GAP_MS);
+        }
+        capturing=false;
+        if (shots.every(Boolean)) { composeStrip(); syncShareEnabled(); }
+      })();
+    }
+
+    /* ===================== Strip Composition ===================== */
+    function composeStrip(){
+      if(!shots.every(Boolean)) return;
+      const tile = shots[0].width;
+      const layout = layoutSelect.value;
+      if(layout==='classic') return composeClassic(tile);
+      if(layout==='film-hard') return composeFilmHard(tile);
+      return composeFilm(tile);
+    }
+    function drawWithFilter(ctx, srcCanvas, x, y, size){
+      const opt = filterSelect ? filterSelect.value : 'none';
+
+      if (opt === 'pixelate'){ drawPixelated(ctx, srcCanvas, x, y, size, 6); return; }
+
+      ctx.save();
+      if (opt === 'mirror'){
+        ctx.translate(x + size, y);
+        ctx.scale(-1, 1);
+        ctx.drawImage(srcCanvas, 0, 0);
+        ctx.restore();
+        return;
+      }
+
+      const filterStr = (opt === 'vignette') ? 'none' : getFilterString(opt);
+      if(filterStr !== 'none'){ ctx.filter = filterStr; }
+      ctx.drawImage(srcCanvas, x, y);
+      if(filterStr !== 'none'){ ctx.filter = 'none'; }
+      ctx.restore();
+
+      if (opt === 'vignette'){ applyVignette(ctx, x, y, size, size); }
+    }
+    function composeClassic(tile){
+      const pad = 24; const gap = 16; const w = tile + pad*2; const h = tile*4 + gap*3 + pad*2;
+      stripCanvas.width=w; stripCanvas.height=h; const ctx=stripCanvas.getContext('2d');
+      ctx.fillStyle='#000000'; ctx.fillRect(0,0,w,h); ctx.imageSmoothingQuality='high';
+      for(let i=0;i<4;i++){
+        const y = pad + i*(tile+gap);
+        drawWithFilter(ctx, shots[i], pad, y, tile);
+        ctx.strokeStyle='#e5e5e5'; ctx.lineWidth=2; ctx.strokeRect(pad+.5, y+.5, tile-1, tile-1);
+      }
+    }
+    function composeFilm(tile){
+      const sep = 24; const side = sep; const pad = 28; const w = tile + side*2; const h = pad*2 + tile*4 + sep*3;
+      stripCanvas.width=w; stripCanvas.height=h; const ctx=stripCanvas.getContext('2d'); ctx.imageSmoothingQuality='high';
+      ctx.fillStyle = '#000'; ctx.fillRect(0,0,w,h);
+      for(let i=0;i<4;i++){
+        const y = pad + i*(tile+sep);
+        const tmp=document.createElement('canvas'); tmp.width=tile; tmp.height=tile; const tctx=tmp.getContext('2d');
+        tctx.drawImage(shots[i],0,0);
+        const img=tctx.getImageData(0,0,tmp.width,tmp.height); const d=img.data;
+        for(let p=0;p<d.length;p+=4){ const g=(d[p]+d[p+1]+d[p+2])/3; d[p]=d[p+1]=d[p+2]=g; }
+        tctx.putImageData(img,0,0);
+        drawWithFilter(ctx, tmp, side, y, tile);
+      }
+      ctx.strokeStyle='rgba(255,255,255,0.18)'; ctx.lineWidth=2; ctx.strokeRect(side+0.5, pad+0.5, tile-1, tile*4 + sep*3 -1);
+    }
+    function composeFilmHard(tile){
+      const sep = 24; const side = sep; const pad = 28; const w = tile + side*2; const h = pad*2 + tile*4 + sep*3;
+      stripCanvas.width=w; stripCanvas.height=h; const ctx=stripCanvas.getContext('2d'); ctx.imageSmoothingQuality='high';
+      ctx.fillStyle = '#000'; ctx.fillRect(0,0,w,h);
+      const threshold = 132;
+      for(let i=0;i<4;i++){
+        const y = pad + i*(tile+sep);
+        const tmp=document.createElement('canvas'); tmp.width=tile; tmp.height=tile; const tctx=tmp.getContext('2d');
+        tctx.drawImage(shots[i],0,0);
+        const img=tctx.getImageData(0,0,tmp.width,tmp.height); const d=img.data;
+        for(let p=0;p<d.length;p+=4){
+          const g=(d[p]+d[p+1]+d[p+2])/3;
+          const v = g >= threshold ? 255 : 0;
+          d[p]=d[p+1]=d[p+2]=v;
+        }
+        tctx.putImageData(img,0,0);
+        drawWithFilter(ctx, tmp, side, y, tile);
+      }
+      ctx.strokeStyle='rgba(255,255,255,0.18)'; ctx.lineWidth=2; ctx.strokeRect(side+0.5, pad+0.5, tile-1, tile*4 + sep*3 -1);
+    }
+
+    /* ===================== Filters (live & render) ===================== */
+    function getFilterString(opt){
+      switch(opt){
+        case 'grayscale': return 'grayscale(1)';
+        case 'sepia':     return 'sepia(1)';
+        case 'warm':      return 'brightness(1.05) saturate(1.15) hue-rotate(-10deg)';
+        case 'cool':      return 'brightness(1.03) saturate(1.10) hue-rotate(12deg)';
+        case 'contrast':  return 'contrast(1.3) saturate(1.1)';
+        case 'matte':     return 'contrast(0.85) brightness(1.05)';
+        case 'duotone':   return 'grayscale(1) contrast(1.1) sepia(1) saturate(2.2) hue-rotate(330deg)';
+        case 'none':
+        default:          return 'none';
+      }
+    }
+    function applyLiveFilter(){
+      const opt = filterSelect ? filterSelect.value : 'none';
+      const layoutVal = layoutSelect ? layoutSelect.value : 'classic';
+      const filmBase =
+        layoutVal === 'film'      ? 'grayscale(1)' :
+        layoutVal === 'film-hard' ? 'grayscale(1) contrast(2) brightness(1.05)' :
+        'none';
+
+      if(pixelateRAF){ cancelAnimationFrame(pixelateRAF); pixelateRAF=null; }
+      previewCanvas.style.display='none';
+      video.hidden = false;
+      vignetteLayer.style.display = 'none';
+      video.style.transform = '';
+
+      if(opt === 'pixelate'){
+        video.hidden = true;
+        previewCanvas.style.display='block';
+        startPixelateLoop(filmBase.includes('grayscale'));
+        return;
+      }
+
+      const f = getFilterString(opt);
+      video.style.filter = [filmBase !== 'none' ? filmBase : null, f !== 'none' ? f : null]
+        .filter(Boolean).join(' ') || 'none';
+
+      if(opt === 'vignette'){ vignetteLayer.style.display='block'; }
+      if(opt === 'mirror'){ video.style.transform = 'scaleX(-1)'; }
+    }
+    function startPixelateLoop(applyGray){
+      const ctx = previewCanvas.getContext('2d', { willReadFrequently: true });
+      const block = 6;
+
+      function step(){
+        if(!video.videoWidth || !video.videoHeight){ pixelateRAF = requestAnimationFrame(step); return; }
+
+        const w = frameEl.clientWidth, h = frameEl.clientHeight;
+        if(previewCanvas.width !== w || previewCanvas.height !== h){
+          previewCanvas.width = w; previewCanvas.height = h;
+        }
+
+        const srcW = video.videoWidth, srcH = video.videoHeight;
+        const destRatio = w / h, srcRatio = srcW / srcH;
+        let sx=0, sy=0, sw=srcW, sh=srcH;
+        if(srcRatio > destRatio){ sw = srcH * destRatio; sx = (srcW - sw) / 2; }
+        else { sh = srcW / destRatio; sy = (srcH - sh) / 2; }
+
+        const smallW = Math.max(1, Math.floor(w / block));
+        const smallH = Math.max(1, Math.floor(h / block));
+        const tmp = document.createElement('canvas'); tmp.width = smallW; tmp.height = smallH;
+        const tctx = tmp.getContext('2d', { willReadFrequently: true });
+        tctx.imageSmoothingEnabled = false;
+        tctx.drawImage(video, sx, sy, sw, sh, 0, 0, smallW, smallH);
+
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.clearRect(0,0,w,h);
+        if(applyGray){ ctx.filter = 'grayscale(1)'; }
+        ctx.drawImage(tmp, 0, 0, w, h);
+        ctx.filter = 'none';
+        ctx.restore();
+
+        pixelateRAF = requestAnimationFrame(step);
+      }
+      step();
+    }
+    function applyVignette(ctx, x, y, w, h){
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      const rg = ctx.createRadialGradient(x+w/2, y+h/2, Math.min(w,h)*0.35, x+w/2, y+h/2, Math.max(w,h)*0.65);
+      rg.addColorStop(0,'rgba(0,0,0,0)');
+      rg.addColorStop(1,'rgba(0,0,0,0.35)');
+      ctx.fillStyle = rg; ctx.fillRect(x, y, w, h); ctx.restore();
+    }
+    function drawPixelated(ctx, srcCanvas, x, y, size, block=6){
+      const small = Math.max(1, Math.round(size / block));
+      const tmp = document.createElement('canvas'); tmp.width = small; tmp.height = small;
+      const tctx = tmp.getContext('2d', { willReadFrequently: true });
+      tctx.imageSmoothingEnabled = false;
+      tctx.drawImage(srcCanvas, 0, 0, small, small);
+      ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(tmp, x, y, size, size); ctx.restore();
+    }
+
+    /* ===================== Modal / Print / Download ===================== */
+    function updateModalFromStrip(){
+      modalCanvas.width = stripCanvas.width;
+      modalCanvas.height = stripCanvas.height;
+      const mctx = modalCanvas.getContext('2d');
+      mctx.imageSmoothingQuality='high';
+      mctx.clearRect(0,0,modalCanvas.width, modalCanvas.height);
+      mctx.drawImage(stripCanvas, 0, 0);
+    }
+    function openModal(){
+      composeStrip();
+      updateModalFromStrip();
+      sharePanel.style.display='none';
+      modal.style.display='grid';                     // <<< center dialog; no full-width stretch
+      modal.setAttribute('aria-hidden','false');
+    }
+    function closeModal(){
+      modal.style.display='none';
+      modal.setAttribute('aria-hidden','true');
+      sharePanel.style.display='none';
+    }
+    function downloadSelected(){
+      const type = downloadType.value === 'jpg' ? 'jpg' : 'png';
+      const ts=new Date().toISOString().replace(/[:.]/g,'-');
+      const mime = type==='jpg' ? 'image/jpeg' : 'image/png';
+      const quality = type==='jpg' ? 0.92 : 1.0;
+      modalCanvas.toBlob((blob)=>{
+        if(!blob) return;
+        const url=URL.createObjectURL(blob);
+        const a=document.createElement('a'); a.href=url; a.download=`photobooth-1x4-${ts}.${type}`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),1000);
+      }, mime, quality);
+    }
+    function printStrip(){
+      composeStrip();
+      updateModalFromStrip();
+      const dataUrl = modalCanvas.toDataURL('image/png', 1.0);
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed'; iframe.style.right = '0'; iframe.style.bottom = '0';
+      iframe.style.width = '0'; iframe.style.height = '0'; iframe.style.border = '0';
+      document.body.appendChild(iframe);
+      const doc = iframe.contentDocument || iframe.contentWindow.document;
+      doc.open();
+      doc.write(`<!doctype html><html><head><meta charset="utf-8"><style>@page{size:2in 8in;margin:0}@media print{html,body{margin:0}}html,body{height:100%}body{display:flex;align-items:center;justify-content:center}img{width:100%;height:auto;display:block}</style></head><body><img src="${dataUrl}" alt="photostrip"></body></html>`);
+      doc.close();
+      iframe.onload = () => { iframe.contentWindow.focus(); iframe.contentWindow.print(); setTimeout(() => document.body.removeChild(iframe), 200); };
+    }
+
+    /* ===================== Share (links only) ===================== */
+    function openSharePanel(){
+      if (modal.getAttribute('aria-hidden') !== 'false') openModal();
+      sharePanel.style.display='block';
+
+      // Quick optional text (no stored URL yet)
+      const enc = encodeURIComponent;
+      const text = enc('Check out my photostrip!');
+      shareWhatsapp.href  = `https://api.whatsapp.com/send?text=${text}`;
+      shareGmail.href     = `mailto:?subject=${enc('My Photostrip')}&body=${text}`;
+      shareFacebook.href  = `https://www.facebook.com/`;
+      shareTwitter.href   = `https://twitter.com/intent/tweet?text=${text}`;
+      shareInstagram.href = `https://www.instagram.com/`;
+    }
+
+    /* ===================== Wiring ===================== */
+    camOnBtn.addEventListener('click', startCamera);
+    camOffBtn.addEventListener('click', stopCamera);
+    captureBtn.addEventListener('click', captureSequence);
+    retakeBtn.addEventListener('click', ()=>{ shots=[null,null,null,null]; renderThumbs(); syncShareEnabled(); });
+    viewBtn.addEventListener('click', openModal);
+    quickShareBtn.addEventListener('click', ()=>{ openModal(); openSharePanel(); });
+    modalDownloadBtn.addEventListener('click', downloadSelected);
+    modalCloseBtn.addEventListener('click', closeModal);
+    modalPrintBtn.addEventListener('click', printStrip);
+
+    function onStyleChange(){
+      applyLiveFilter();
+      if (shots.every(Boolean)){
+        composeStrip();
+        if (modal.getAttribute('aria-hidden') === 'false'){ updateModalFromStrip(); }
+      }
+    }
+    filterSelect.addEventListener('change', onStyleChange);
+    layoutSelect.addEventListener('change', onStyleChange);
+
+    window.addEventListener('keydown',(e)=>{
+      if(e.code==='Space'){ e.preventDefault(); stream ? stopCamera() : startCamera(); }
+      if(e.code==='Enter'){ e.preventDefault(); if(!captureBtn.disabled) captureSequence(); }
+    });
+    window.addEventListener('pagehide', stopCamera);
+
+    setCamControls(false);
+  </script>
+</body>
+</html>
